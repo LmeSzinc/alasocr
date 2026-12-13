@@ -1,0 +1,36 @@
+# Default for anything not matched by a rule below: let git sniff whether the
+# blob is text (a NUL byte within the first 8000 bytes means binary). Text gets
+# normalised to LF in the repository and checked out as LF on every platform,
+# so a Windows editor cannot leak CRLF into a commit. Binary is left alone.
+* text=auto eol=lf
+
+# --- Binary assets: keep the exact bytes, never diff or merge them ---
+# Declared explicitly so the payload never depends on git's sniffing heuristic.
+
+# MXNet model weights. A few 0x0D 0x0A byte pairs occur inside the weight data
+# by chance; they are payload, not line breaks.
+*.params binary
+
+# ONNX model weights, used by the ONNX OCR backend.
+*.onnx binary
+
+# --- Text assets: force LF so a Windows checkout matches the committed bytes ---
+
+# Character sets, one label per line. The OCR code splits on "\n".
+*.txt text eol=lf
+
+# MXNet network graphs.
+*.json text eol=lf
+
+# --- Sources and docs ---
+
+*.py text eol=lf
+*.md text eol=lf
+
+# --- Extensionless text files ---
+# Redundant under the "text=auto" default above, but spelled out so the
+# contract stays readable and does not rely on content sniffing.
+
+.gitattributes text eol=lf
+.gitignore     text eol=lf
+LICENSE        text eol=lf
