@@ -1,0 +1,82 @@
+name: CI
+
+# build ---> dist/alasocr-<version>-py3-none-any.whl
+#            dist/alasocr-<version>.tar.gz
+#
+# The artifacts are assembled by the wheel builder of alasio, the same code the
+# alasio release runs. It reads the git commit objects instead of the working
+# tree, so one commit is all the checkout needs, and building the same commit
+# twice produces the same bytes.
+#
+# There is no release job yet: the artifacts are uploaded to the run and stop
+# there.
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'doc/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONUTF8: "1"
+  UV_INDEX_STRATEGY: unsafe-best-match
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # the builder reads the commit objects of .git, not the worktree
+          fetch-depth: 1
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.2"
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      - name: Create venv
+        run: uv venv --python 3.14 .venv
+
+      # "pack" is the extra that carries the builder together with the metadata
+      # dependencies it reads pyproject.toml with. The distribution itself has
+      # no runtime dependency, nothing else is installed here.
+      - name: Install the build tool
+        run: |
+          uv pip install --python .venv \
+            --index-url https://pypi.org/simple \
+            "alasio[pack]"
+
+      - name: Build wheel and sdist
+        run: |
+          uv run --no-project --python .venv python -m alasio.deploy_dev.wheel build \
+            --root . --folder alasocr
+
+      - name: Checksums
+        run: sha256sum dist/*.whl dist/*.tar.gz > dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: alasocr-dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

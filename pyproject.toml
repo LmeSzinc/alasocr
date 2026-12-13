@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alasocr"
+# The version lives in alasocr/__init__.py, see [tool.setuptools.dynamic]. A
+# project that declares a field dynamic must not also define it here.
+dynamic = ["version"]
+description = "OCR models for AzurLaneAutoScript, distributed outside of the main repository"
+readme = "README.md"
+requires-python = ">=3"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [
+    { name = "LmeSzinc" }
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+# Model files only: the distribution has no runtime dependency.
+dependencies = []
+
+[tool.setuptools]
+# The package list, for anyone running a standard setuptools build. The alasio
+# wheel builder ignores this table: it lists the files of the commit under
+# "alasocr/" and packs all of them, so the models need no package-data entry.
+packages = ["alasocr"]
+
+[tool.setuptools.dynamic]
+# The version is read from the package source. Build backends parse the module
+# with ast instead of importing it, so __version__ has to stay a plain string
+# literal there.
+version = {attr = "alasocr.__version__"}
