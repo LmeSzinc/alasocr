@@ -2,14 +2,18 @@ name: CI
 
 # build ---> dist/alasocr-<version>-py3-none-any.whl
 #            dist/alasocr-<version>.tar.gz
+#   |
+#   +---> tag ---> v<version> ---> repository_dispatch ---> Release
 #
 # The artifacts are assembled by the wheel builder of alasio, the same code the
 # alasio release runs. It reads the git commit objects instead of the working
 # tree, so one commit is all the checkout needs, and building the same commit
 # twice produces the same bytes.
 #
-# There is no release job yet: the artifacts are uploaded to the run and stop
-# there.
+# The tag job is the release switch: it tags the version it just built, and a
+# version reaches pypi only through a run that tagged it. A commit that did not
+# bump the version finds its tag already pointing elsewhere and releases
+# nothing.
 
 on:
   push:
@@ -80,3 +84,78 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
+
+  # Separate from build so the build job keeps contents: read. The version is
+  # read from the artifact, not from pyproject.toml, so the tag always names
+  # the file that was built.
+  tag:
+    name: tag
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: alasocr-dist
+          path: dist
+
+      - name: Tag the built version
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel, found ${#wheels[@]}"
+            exit 1
+          fi
+          version=$(basename "${wheels[0]}")
+          version=${version#alasocr-}
+          version=${version%-py3-none-any.whl}
+          tag="v$version"
+          sha=$(git rev-parse HEAD)
+
+          # git answers without an api call: a tag on this very commit means a
+          # rerun, a tag on any other commit means the version was not bumped,
+          # and no tag at all means this run is the release. The second pattern
+          # asks for the peeled ref of an annotated tag, so the last sha is the
+          # tagged commit either way.
+          existing=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | cut -f1 | tail -n1)
+          if [ -z "$existing" ]; then
+            gh api -X POST "repos/{owner}/{repo}/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$sha" > /dev/null
+            echo "Tagged $tag at $sha"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [ "$existing" = "$sha" ]; then
+            echo "$tag already points to $sha"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$tag already points to $existing, the version was not bumped, nothing is released"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Publishing is the continuation of this run, not a second run of the
+      # same checks: the artifacts only leave for pypi when this run tagged its
+      # own version. repository_dispatch is one of the two events a
+      # GITHUB_TOKEN may create, which is what makes the hand-off possible
+      # without a deploy key. A commit that did not bump the version stays a
+      # single run in the actions list instead of adding a skipped one.
+      - name: Trigger the release
+        if: steps.tag.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/{owner}/{repo}/dispatches" --input - <<JSON
+          {"event_type": "alasocr-release", "client_payload": {"run_id": "${{ github.run_id }}"}}
+          JSON
